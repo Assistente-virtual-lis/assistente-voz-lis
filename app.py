@@ -49,7 +49,10 @@ def init_db():
     conn.close()
 
 # Inicializa o banco ao iniciar o app
-init_db()
+try:
+    init_db()
+except Exception as e:
+    print(f"Aviso: falha ao inicializar o banco de dados: {e}")
 
 def pcm_to_wav(pcm_bytes, sample_rate=16000, channels=1, sample_width=2):
     """Converte PCM bruto do ESP32 para WAV para o Groq entender"""
