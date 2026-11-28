@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Created on Sun Oct 28 6:14 2026
+Created on Sun Oct 18 18:57:18 2026
 
 @authors: Elias Oliveira Serqueira & Lislei Jorge Patrizzi Martins
 @e-mail: elias.serqueira@uftm.edu.br
@@ -49,10 +49,7 @@ def init_db():
     conn.close()
 
 # Inicializa o banco ao iniciar o app
-try:
-    init_db()
-except Exception as e:
-    print(f"Aviso: falha ao inicializar o banco de dados: {e}")
+init_db()
 
 def pcm_to_wav(pcm_bytes, sample_rate=16000, channels=1, sample_width=2):
     """Converte PCM bruto do ESP32 para WAV para o Groq entender"""
@@ -90,8 +87,7 @@ def transcrever_audio():
                 file=("audio.wav", wav_data),
                 model="whisper-large-v3",
                 language="pt",
-                response_format="json",
-                prompt="LIS, temperatura, umidade, água, saúde, remédio, dor, médico, família." 
+                response_format="json"
             )
             texto_usuario = transcription.text.strip()
             print(f"--- Usuário disse: {texto_usuario} ---")
@@ -126,10 +122,8 @@ def transcrever_audio():
             "Você é a LIS (Local Intelligent System), uma assistente virtual acolhedora e cuidadora, projetada para ajudar idosos. "
             "Fale de forma clara, pausada e sempre demonstre empatia e cuidado com a saúde do usuário. "
             "Se o usuário falar algo que claramente não é para você (ruído), fique em silêncio seguido da emoção |ESPANTO. "
-            "REGRA DE OURO ABSOLUTA: Você DEVE terminar TODA e QUALQUER resposta com uma barra vertical '|' seguida de UMA emoção. "
-            "IMPORTANTE: Seja extremamente concisa. Limite suas respostas a no máximo 2 ou 3 frases curtas. "
-            "Vá direto ao ponto para não cansar o usuário.\n\n"
-            "Emoções permitidas: ALEGRIA, TRISTEZA, ESPANTO, NERVOSO, EXALTADO ou NEUTRO.\n\n"
+            "REGRA DE OURO: Você DEVE terminar TODA resposta com uma barra vertical '|' e uma emoção. "
+            "Emoções: ALEGRIA, TRISTEZA, ESPANTO, NERVOSO, EXALTADO ou NEUTRO.\n\n"
             f"INFORMAÇÃO DO AMBIENTE FÍSICO AGORA: Temperatura = {temp_atual}°C, Umidade = {umid_atual}%.\n"
             f"DATA E HORA ATUAIS: Hoje é dia {data_atual}, e agora são exatamente {hora_atual}.\n"
             "REGRAS DE SEGURANÇA PARA A SAÚDE DO IDOSO:\n"
@@ -141,7 +135,6 @@ def transcrever_audio():
             "LIS: "
         )
 
-
         # 4. CHAMAR O GROQ PARA RESPONDER
         chat_completion = client_groq.chat.completions.create(
             messages=[
@@ -150,7 +143,7 @@ def transcrever_audio():
             ],
             model="openai/gpt-oss-120b", # Modelo rápido e com cota de 1000/dia
             temperature=0.7,
-            max_tokens=500 # Limita o tamanho para respostas curtas
+            max_tokens=150 # Limita o tamanho para respostas curtas
         )
         
         texto_completo = chat_completion.choices[0].message.content
@@ -193,7 +186,7 @@ def transcrever_audio():
             audio = AudioSegment.from_file(io.BytesIO(audio_mp3), format="mp3")
             audio = audio.set_frame_rate(16000).set_channels(1).set_sample_width(2)
             audio = audio.low_pass_filter(3000)
-            audio = audio - 14
+            audio = audio - 18
             pcm_16k = audio.raw_data
             
             del audio_mp3
