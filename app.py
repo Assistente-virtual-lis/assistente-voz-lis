@@ -26,7 +26,7 @@ app = Flask(__name__)
 client_groq = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
 # Banco de Dados (PostgreSQL no Render)
-DATABASE_URL = os.environ.get("DATABASE_URL1")
+DATABASE_URL = os.environ.get("DATABASE_URL")
 
 def get_db_connection():
     conn = psycopg2.connect(DATABASE_URL, sslmode='require')
