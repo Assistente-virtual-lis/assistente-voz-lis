@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Created on Sun Oct 18 18:57:18 2026
+Created on Sun Oct 28 6:14 2026
 
 @authors: Elias Oliveira Serqueira & Lislei Jorge Patrizzi Martins
 @e-mail: elias.serqueira@uftm.edu.br
@@ -89,7 +89,7 @@ def transcrever_audio():
                 language="pt",
                 response_format="json",
                 prompt="LIS, temperatura, umidade, água, saúde, remédio, dor, médico, família." 
-                )
+            )
             texto_usuario = transcription.text.strip()
             print(f"--- Usuário disse: {texto_usuario} ---")
 
@@ -124,7 +124,8 @@ def transcrever_audio():
             "Fale de forma clara, pausada e sempre demonstre empatia e cuidado com a saúde do usuário. "
             "Se o usuário falar algo que claramente não é para você (ruído), fique em silêncio seguido da emoção |ESPANTO. "
             "REGRA DE OURO ABSOLUTA: Você DEVE terminar TODA e QUALQUER resposta com uma barra vertical '|' seguida de UMA emoção. "
-            "NUNCA responda sem a barra e a emoção. "
+            "IMPORTANTE: Seja extremamente concisa. Limite suas respostas a no máximo 2 ou 3 frases curtas. "
+            "Vá direto ao ponto para não cansar o usuário.\n\n"
             "Emoções permitidas: ALEGRIA, TRISTEZA, ESPANTO, NERVOSO, EXALTADO ou NEUTRO.\n\n"
             f"INFORMAÇÃO DO AMBIENTE FÍSICO AGORA: Temperatura = {temp_atual}°C, Umidade = {umid_atual}%.\n"
             f"DATA E HORA ATUAIS: Hoje é dia {data_atual}, e agora são exatamente {hora_atual}.\n"
@@ -134,8 +135,9 @@ def transcrever_audio():
             "3. Se o clima estiver bom, apenas converse normalmente.\n\n"
             f"HISTÓRICO DA CONVERSA:\n{contexto}\n"
             f"Usuário: {texto_usuario}\n"
-            "LIS: [Responda aqui terminando obrigatoriamente com |EMOÇÃO]\n"
+            "LIS: "
         )
+
 
         # 4. CHAMAR O GROQ PARA RESPONDER
         chat_completion = client_groq.chat.completions.create(
@@ -145,7 +147,7 @@ def transcrever_audio():
             ],
             model="openai/gpt-oss-120b", # Modelo rápido e com cota de 1000/dia
             temperature=0.7,
-            max_tokens=150 # Limita o tamanho para respostas curtas
+            max_tokens=500 # Limita o tamanho para respostas curtas
         )
         
         texto_completo = chat_completion.choices[0].message.content
@@ -156,7 +158,7 @@ def transcrever_audio():
             texto_para_falar, emocao = texto_completo.rsplit('|', 1)
         else:
             texto_para_falar = texto_completo
-            emocao = "ALEGRIA"
+            emocao = "NEUTRO"
 
         # 5. TTS VIA EDGE (Microsoft)
         if texto_para_falar.strip() == "":
@@ -187,7 +189,7 @@ def transcrever_audio():
             # 6. CONVERSÃO E TRATAMENTO
             audio = AudioSegment.from_file(io.BytesIO(audio_mp3), format="mp3")
             audio = audio.set_frame_rate(16000).set_channels(1).set_sample_width(2)
-            #audio = audio.low_pass_filter(3000)
+            audio = audio.low_pass_filter(3000)
             audio = audio - 5
             pcm_16k = audio.raw_data
             
