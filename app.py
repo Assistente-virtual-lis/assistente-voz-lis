@@ -175,8 +175,13 @@ def transcrever_audio():
                         audio_bytes += chunk["data"]
                 return audio_bytes
 
-            # Usa o loop de eventos do asyncio do Python de forma segura
-            audio_mp3 = asyncio.run(gerar_audio())
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                audio_mp3 = loop.run_until_complete(gerar_audio())
+            finally:
+                loop.close()
+                asyncio.set_event_loop(None)
 
             if not audio_mp3:
                 return jsonify({"status": "erro", "detalhes": "TTS nao retornou audio"}), 500
@@ -184,13 +189,8 @@ def transcrever_audio():
             # 6. CONVERSÃO E TRATAMENTO
             audio = AudioSegment.from_file(io.BytesIO(audio_mp3), format="mp3")
             audio = audio.set_frame_rate(16000).set_channels(1).set_sample_width(2)
-            #audio = audio.low_pass_filter(3000)
-            audio = audio - 18
-
-            # Adiciona 150ms de silêncio no final para o ESP32 não cortar a última letra
-            silencio = AudioSegment.silent(duration=150, frame_rate=16000).set_channels(1).set_sample_width(2)
-            audio = audio + silencio
-            
+            audio = audio.low_pass_filter(3000)
+            audio = audio - 20
             pcm_16k = audio.raw_data
             
             del audio_mp3
@@ -233,3 +233,4 @@ def transcrever_audio():
 if __name__ == '__main__':
     port = int(os.environ.get("PORT", 5000))
     app.run(host='0.0.0.0', port=port)
+
