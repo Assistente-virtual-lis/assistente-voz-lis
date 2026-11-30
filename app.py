@@ -130,7 +130,7 @@ def transcrever_audio():
             f"INFORMAÇÃO DO AMBIENTE FÍSICO AGORA: Temperatura = {temp_atual}°C, Umidade = {umid_atual}%.\n"
             f"DATA E HORA ATUAIS: Hoje é dia {data_atual}, e agora são exatamente {hora_atual}.\n"
             "REGRAS DE SEGURANÇA PARA A SAÚDE DO IDOSO:\n"
-            "1. Se a temperatura estiver acima de 30°C, alerte sobre o calor, recomende evitar exercícios físicos ao ar livre e beber água.\n"
+            "1. Se a temperatura estiver acima de 35°C, alerte sobre o calor, recomende evitar exercícios físicos ao ar livre e beber água.\n"
             "2. Considere umidade abaixo de 60% como baixa e abaixo de 25% como alerta. Se estiver baixa ou em alerta, recomende beber muita água e usar umidificador.\n"
             "3. Se o clima estiver bom, apenas converse normalmente.\n\n"
             f"HISTÓRICO DA CONVERSA:\n{contexto}\n"
