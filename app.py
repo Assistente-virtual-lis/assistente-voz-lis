@@ -125,6 +125,7 @@ def transcrever_audio():
             "Se o usuário falar algo que claramente não é para você (ruído), fique em silêncio seguido da emoção |ESPANTO. "
             "REGRA DE OURO ABSOLUTA: Você DEVE terminar TODA e QUALQUER resposta com uma barra vertical '|' seguida de UMA emoção. "
             "IMPORTANTE: Seja extremamente concisa. Limite suas respostas a no máximo 2 ou 3 frases curtas. "
+            "REGRA DE RESET: Se o usuário pedir para mudar a senha do Wi-Fi, esquecer a rede, ou resetar a internet, responda APENAS a palavra CMD:RESET e a emoção |NEUTRO. Nada mais."
             "Vá direto ao ponto para não cansar o usuário.\n\n"
             "Emoções permitidas: ALEGRIA, TRISTEZA, ESPANTO, NERVOSO, EXALTADO ou NEUTRO.\n\n"
             f"INFORMAÇÃO DO AMBIENTE FÍSICO AGORA: Temperatura = {temp_atual}°C, Umidade = {umid_atual}%.\n"
