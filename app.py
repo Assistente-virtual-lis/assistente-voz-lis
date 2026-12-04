@@ -160,7 +160,14 @@ def transcrever_audio():
         else:
             texto_para_falar = texto_completo
             emocao = "NEUTRO"
-
+        # ====== NOVO: INTERCEPTA O COMANDO DE RESET ======
+        if "CMD:RESET" in texto_para_falar.upper():
+            print("--- COMANDO DE RESET DETECTADO! ---")
+            # O ESP32 espera os 10 bytes CMD:RESET
+            emocao = "CMD:RESET" 
+            # Falamos isso para o idoso saber o que está acontecendo
+            texto_para_falar = "Entendido. Vou apagar a rede atual e reiniciar o modo de configuração. Até logo!"
+        # ==================================================
         # 5. TTS VIA EDGE (Microsoft)
         if texto_para_falar.strip() == "":
             print("Sem texto para falar, retornando apenas a emoção.")
