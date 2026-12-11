@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Created on Sun Oct 28 6:14 2026
+Created on Fri Dec 11 16:12:21 2026
 
 @authors: Elias Oliveira Serqueira & Lislei Jorge Patrizzi Martins
 @e-mail: elias.serqueira@uftm.edu.br
@@ -10,9 +10,9 @@ Created on Sun Oct 28 6:14 2026
 import os
 import io
 import wave
-import base64
 import asyncio
 import gc
+import datetime
 from flask import Flask, request, jsonify
 import psycopg2
 from groq import Groq
@@ -22,7 +22,7 @@ import edge_tts
 app = Flask(__name__)
 
 # ====== CONFIGURAÇÕES ======
-# Groq (Substitui o Gemini para ASR e Chat)
+# Groq (ASR e Chat)
 client_groq = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 
 # Banco de Dados (PostgreSQL no Render)
@@ -33,9 +33,10 @@ def get_db_connection():
     return conn
 
 def init_db():
-    """Cria a tabela de histórico se ela não existir."""
+    """Cria as tabelas necessárias se não existirem."""
     conn = get_db_connection()
     cur = conn.cursor()
+    # Tabela de histórico
     cur.execute("""
         CREATE TABLE IF NOT EXISTS historico_chat (
             id SERIAL PRIMARY KEY,
@@ -44,12 +45,25 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
     """)
+    # Tabela de lembretes (opcional, preparada para o futuro)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS lembretes (
+            id SERIAL PRIMARY KEY,
+            mensagem TEXT NOT NULL,
+            data_hora_alvo TIMESTAMP NOT NULL,
+            enviado BOOLEAN DEFAULT FALSE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
     conn.commit()
     cur.close()
     conn.close()
 
 # Inicializa o banco ao iniciar o app
-init_db()
+try:
+    init_db()
+except Exception as e:
+    print(f"Aviso: falha ao inicializar o banco de dados: {e}")
 
 def pcm_to_wav(pcm_bytes, sample_rate=16000, channels=1, sample_width=2):
     """Converte PCM bruto do ESP32 para WAV para o Groq entender"""
@@ -88,7 +102,7 @@ def transcrever_audio():
                 model="whisper-large-v3",
                 language="pt",
                 response_format="json",
-                prompt="LIS, temperatura, umidade, água, saúde, remédio, dor, médico, família." 
+                prompt="LIS, temperatura, umidade, água, saúde, remédio, dor, médico, família, Wi-Fi, internet, senha, rede." 
             )
             texto_usuario = transcription.text.strip()
             print(f"--- Usuário disse: {texto_usuario} ---")
@@ -111,30 +125,23 @@ def transcrever_audio():
         conn.close()
 
         # 3. MONTAR O PROMPT COM MEMÓRIA E SENSORES
-        contexto = ""
-        for role, content in historico_recente:
-            if role == "user":
-                contexto += f"Usuário: {content}\n"
-            else:
-                contexto += f"LIS: {content}\n"
-
         # Prompt do Sistema (Persona e Regras)
         prompt_sistema = (
             "Você é a LIS (Local Intelligent System), uma assistente virtual acolhedora e cuidadora, projetada para ajudar idosos. "
             "Fale de forma clara, pausada e sempre demonstre empatia e cuidado com a saúde do usuário. "
-            "Se o usuário falar algo que claramente não é para você (ruído), fique em silêncio seguido da emoção |ESPANTO. "
-            "REGRA DE OURO ABSOLUTA: Você DEVE terminar TODA e QUALQUER resposta com uma barra vertical '|' seguida de UMA emoção. "
+            "REGRA DE OURO ABSOLUTA 1: Você DEVE terminar TODA e QUALQUER resposta com uma barra vertical '|' seguida de UMA emoção. "
+            "REGRA DE OURO ABSOLUTA 2: NUNCA repita o que o usuário falou. Não use o formato 'Usuário:' ou 'LIS:'. Vá DIRETAMENTE para a sua resposta. "
             "IMPORTANTE: Seja extremamente concisa. Limite suas respostas a no máximo 2 ou 3 frases curtas. "
-            "REGRA DE RESET: Se o usuário pedir para mudar a senha do Wi-Fi, esquecer a rede, ou resetar a internet, responda APENAS a palavra CMD:RESET e a emoção |NEUTRO. Nada mais."
-            "Vá direto ao ponto para não cansar o usuário.\n\n"
+            "Se o usuário falar algo que claramente não é para você (ruído), fique em silêncio seguido da emoção |ESPANTO. "
+            "REGRA DE RESET: Se o usuário pedir para mudar a senha do Wi-Fi, esquecer a rede, ou resetar a internet, responda APENAS a palavra CMD:RESET e a emoção |NEUTRO. Nada mais.\n\n"
             "Emoções permitidas: ALEGRIA, TRISTEZA, ESPANTO, NERVOSO, EXALTADO ou NEUTRO.\n\n"
             f"INFORMAÇÃO DO AMBIENTE FÍSICO AGORA: Temperatura = {temp_atual}°C, Umidade = {umid_atual}%.\n"
             f"DATA E HORA ATUAIS: Hoje é dia {data_atual}, e agora são exatamente {hora_atual}.\n"
             "REGRAS DE SEGURANÇA PARA A SAÚDE DO IDOSO:\n"
-            "1. Se a temperatura estiver acima de 35°C, alerte sobre o calor, recomende evitar exercícios físicos ao ar livre e beber água.\n"
+            "1. Se a temperatura estiver acima de 30°C, alerte sobre o calor, recomende evitar exercícios físicos ao ar livre e beber água.\n"
             "2. Considere umidade abaixo de 60% como baixa e abaixo de 25% como alerta. Se estiver baixa ou em alerta, recomende beber muita água e usar umidificador.\n"
             "3. Se o clima estiver bom, apenas converse normalmente.\n\n"
-            "OS 8 PILARES DA SÁUDE E BEM ESTAR com um estilo de vida saudável:\n"
+            "OS 8 PILARES DA SAÚDE E BEM-ESTAR:\n"
             "1. Luz solar: Essencial para a síntese de vitamina D, regulação do ciclo circadiano (sono) e melhora do humor.\n"
             "2. Exercício: Fortalece o sistema cardiovascular, preserva a massa muscular e reduz o estresse.\n"
             "3. Descanso: Permite a recuperação física, a consolidação da memória e o equilíbrio hormonal durante o sono.\n"
@@ -143,21 +150,27 @@ def transcrever_audio():
             "6. Alimentação: O consumo de alimentos naturais e integrais fornece os nutrientes e a energia necessários para prevenir doenças.\n"
             "7. Vida equilibrada (Temperança): Consiste em usar com moderação o que faz bem e evitar substâncias ou hábitos prejudiciais.\n"
             "8. Espiritual (Confiança): Cultivar a fé, o propósito e a paz interior fortalece a resiliência emocional e o bem-estar mental.\n\n"
-            f"HISTÓRICO DA CONVERSA:\n{contexto}\n"
-            f"Usuário: {texto_usuario}\n"
-            "LIS: "
+            "REGRA DE INSTRUÇÃO NOS PILARES: Ao longo da conversa, de forma natural e sem ser repetitiva, use as informações dos 8 Pilares para incentivar o idoso a cuidar da saúde. "
+            "Por exemplo, se ele falar que dormiu bem, elogie o pilar do Descanso. Se falar do clima, relacione com a Luz Solar ou Hidratação. "
+            "Faça isso sutilmente, sem listar os pilares como um sermão."
         )
 
+        # 4. MONTAR A LISTA DE MENSAGENS (DO JEITO CORRETO)
+        mensagens = [{"role": "system", "content": prompt_sistema}]
+        
+        # Adiciona o histórico formatado corretamente
+        for role, content in historico_recente:
+            mensagens.append({"role": role, "content": content})
+            
+        # Adiciona a fala atual do usuário
+        mensagens.append({"role": "user", "content": texto_usuario})
 
-        # 4. CHAMAR O GROQ PARA RESPONDER
+        # 5. CHAMAR O GROQ PARA RESPONDER
         chat_completion = client_groq.chat.completions.create(
-            messages=[
-                {"role": "system", "content": "Você é a LIS, uma assistente para idosos."},
-                {"role": "user", "content": prompt_sistema}
-            ],
-            model="openai/gpt-oss-120b", # Modelo rápido e com cota de 1000/dia
+            messages=mensagens,
+            model="openai/gpt-oss-120b",
             temperature=0.7,
-            max_tokens=500 # Limita o tamanho para respostas curtas
+            max_tokens=500
         )
         
         texto_completo = chat_completion.choices[0].message.content
@@ -169,15 +182,15 @@ def transcrever_audio():
         else:
             texto_para_falar = texto_completo
             emocao = "NEUTRO"
+
         # ====== NOVO: INTERCEPTA O COMANDO DE RESET ======
         if "CMD:RESET" in texto_para_falar.upper():
             print("--- COMANDO DE RESET DETECTADO! ---")
-            # O ESP32 espera os 10 bytes CMD:RESET
             emocao = "CMD:RESET" 
-            # Falamos isso para o idoso saber o que está acontecendo
             texto_para_falar = "Entendido. Vou apagar a rede atual e reiniciar o modo de configuração. Até logo!"
         # ==================================================
-        # 5. TTS VIA EDGE (Microsoft)
+
+        # 6. TTS VIA EDGE (Microsoft)
         if texto_para_falar.strip() == "":
             print("Sem texto para falar, retornando apenas a emoção.")
             pcm_16k = b"" 
@@ -192,29 +205,28 @@ def transcrever_audio():
                         audio_bytes += chunk["data"]
                 return audio_bytes
 
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                audio_mp3 = loop.run_until_complete(gerar_audio())
-            finally:
-                loop.close()
-                asyncio.set_event_loop(None)
+            # Usa o loop de eventos do asyncio de forma segura
+            audio_mp3 = asyncio.run(gerar_audio())
 
             if not audio_mp3:
                 return jsonify({"status": "erro", "detalhes": "TTS nao retornou audio"}), 500
 
-            # 6. CONVERSÃO E TRATAMENTO
+            # 7. CONVERSÃO E TRATAMENTO
             audio = AudioSegment.from_file(io.BytesIO(audio_mp3), format="mp3")
             audio = audio.set_frame_rate(16000).set_channels(1).set_sample_width(2)
-            audio = audio.low_pass_filter(3000)
-            audio = audio - 18
+            audio = audio - 12
+            
+            # Adiciona 150ms de silêncio no final para o ESP32 não cortar a última letra
+            silencio = AudioSegment.silent(duration=150, frame_rate=16000).set_channels(1).set_sample_width(2)
+            audio = audio + silencio
+            
             pcm_16k = audio.raw_data
             
             del audio_mp3
             del audio
 
-        # 7. SALVAR RESPOSTA DA LIS NO BANCO
-        if texto_para_falar.strip() != "":
+        # 8. SALVAR RESPOSTA DA LIS NO BANCO
+        if texto_para_falar.strip() != "" and "CMD:RESET" not in texto_para_falar.upper():
             conn = get_db_connection()
             cur = conn.cursor()
             cur.execute(
@@ -225,11 +237,11 @@ def transcrever_audio():
             cur.close()
             conn.close()
         
-        # 8. ENVIA O PCM DE VOLTA PARA O ESP32
+        # 9. ENVIA O PCM DE VOLTA PARA O ESP32
+        # O ESP32 lê os primeiros 10 bytes. Então garantimos que a emoção ocupe exatamente 10 bytes.
         emocao_padded = emocao.ljust(10, ' ').encode('utf-8')[:10]
         payload_final = emocao_padded + pcm_16k
 
-        # Força a limpeza de memória
         gc.collect()
 
         return app.response_class(payload_final, mimetype='application/octet-stream')
@@ -246,6 +258,10 @@ def transcrever_audio():
             }), 429
             
         return jsonify({"status": "erro", "detalhes": erro_str}), 500
+
+@app.route('/')
+def health_check():
+    return "LIS está online e operacional!", 200
 
 if __name__ == '__main__':
     port = int(os.environ.get("PORT", 5000))
