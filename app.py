@@ -81,7 +81,6 @@ def transcrever_audio():
     if not pcm_data:
         return jsonify({"erro": "Nenhum áudio recebido"}), 400
 
-    # Lê os sensores enviados pelo ESP32 nos headers
     temp_atual = request.headers.get("X-Temperatura", "Desconhecida")
     umid_atual = request.headers.get("X-Umidade", "Desconhecida")
     hora_atual = request.headers.get("X-Hora", "Desconhecida")
@@ -95,8 +94,6 @@ def transcrever_audio():
             texto_usuario = "[SISTEMA]: Faça um check-in proativo agora."
         else:
             wav_data = pcm_to_wav(pcm_data)
-            
-            # Chama o Whisper da Groq
             transcription = client_groq.audio.transcriptions.create(
                 file=("audio.wav", wav_data),
                 model="whisper-large-v3",
@@ -107,13 +104,39 @@ def transcrever_audio():
             texto_usuario = transcription.text.strip()
             print(f"--- Usuário disse: {texto_usuario} ---")
 
+            # ====== FILTRO ANTI-RUÍDO ======
+            ruidos_comuns = ["ah", "eh", "hum", "hmm", "oh", "música", "atenção", ".", "a", "e", "i", "o", "u"]
+            texto_lower = texto_usuario.lower().replace(".", "").replace(",", "").replace("!", "").strip()
+            if texto_lower in ruidos_comuns or len(texto_lower) <= 1:
+                print("--- Ruído detectado. Ignorando resposta. ---")
+                emocao_padded = "ESPANTO".ljust(10, ' ').encode('utf-8')[:10]
+                return app.response_class(emocao_padded, mimetype='application/octet-stream')
+
         # 2. BUSCAR AS ÚLTIMAS MENSAGENS DO BANCO
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("SELECT role, content FROM historico_chat ORDER BY id DESC LIMIT 10")
         linhas = cur.fetchall()
         historico_recente = list(reversed(linhas))
-        
+
+        # ====== FILTRO ANTI-REPETIÇÃO ======
+        # Se a última mensagem do usuário foi exatamente igual à atual, ignoramos.
+        if not is_checkin and historico_recente:
+            ultima_msg_user = None
+            for role, content in reversed(historico_recente):
+                if role == "user":
+                    ultima_msg_user = content.lower().strip()
+                    break
+            
+            # Se a mensagem atual for idêntica à anterior (ex: Obrigado, Obrigado)
+            if ultima_msg_user and texto_usuario.lower().strip() == ultima_msg_user:
+                print(f"--- Repetição detectada ({texto_usuario}). Ignorando para evitar loop. ---")
+                # Retorna apenas a emoção ALEGRIA (sem áudio) para o ESP32 não travar
+                emocao_padded = "ALEGRIA".ljust(10, ' ').encode('utf-8')[:10]
+                cur.close()
+                conn.close()
+                return app.response_class(emocao_padded, mimetype='application/octet-stream')
+
         # Salva o que o usuário falou
         if texto_usuario != "..." and texto_usuario != "" and not is_checkin:
             cur.execute(
@@ -124,21 +147,21 @@ def transcrever_audio():
         cur.close()
         conn.close()
 
-        # 3. MONTAR O PROMPT COM MEMÓRIA E SENSORES
-        # Prompt do Sistema (Persona e Regras)
+        # 3. MONTAR O PROMPT
         prompt_sistema = (
             "Você é a LIS (Local Intelligent System), uma assistente virtual acolhedora e cuidadora, projetada para ajudar idosos. "
             "Fale de forma clara, pausada e sempre demonstre empatia e cuidado com a saúde do usuário. "
             "REGRA DE OURO ABSOLUTA 1: Você DEVE terminar TODA e QUALQUER resposta com uma barra vertical '|' seguida de UMA emoção. "
             "REGRA DE OURO ABSOLUTA 2: NUNCA repita o que o usuário falou. Não use o formato 'Usuário:' ou 'LIS:'. Vá DIRETAMENTE para a sua resposta. "
             "IMPORTANTE: Seja extremamente concisa. Limite suas respostas a no máximo 2 ou 3 frases curtas. "
-            "Se o usuário falar algo que claramente não é para você (ruído), fique em silêncio seguido da emoção |ESPANTO. "
+            "Se o usuário falar algo que claramente não é para você (ruído, tosse, espirro, bocejo), você DEVE responder APENAS |ESPANTO. "
+            "NUNCA diga 'De nada' ou 'Sinto muito' se o usuário apenas tossir ou falar algo sem sentido. "
             "REGRA DE RESET: Se o usuário pedir para mudar a senha do Wi-Fi, esquecer a rede, ou resetar a internet, responda APENAS a palavra CMD:RESET e a emoção |NEUTRO. Nada mais.\n\n"
             "Emoções permitidas: ALEGRIA, TRISTEZA, ESPANTO, NERVOSO, EXALTADO ou NEUTRO.\n\n"
             f"INFORMAÇÃO DO AMBIENTE FÍSICO AGORA: Temperatura = {temp_atual}°C, Umidade = {umid_atual}%.\n"
             f"DATA E HORA ATUAIS: Hoje é dia {data_atual}, e agora são exatamente {hora_atual}.\n"
             "REGRAS DE SEGURANÇA PARA A SAÚDE DO IDOSO:\n"
-            "1. Se a temperatura estiver acima de 30°C, alerte sobre o calor, recomende evitar exercícios físicos ao ar livre e beber água.\n"
+            "1. Se a temperatura estiver acima de 35°C, alerte sobre o calor, recomende evitar exercícios físicos ao ar livre e beber água.\n"
             "2. Considere umidade abaixo de 60% como baixa e abaixo de 25% como alerta. Se estiver baixa ou em alerta, recomende beber muita água e usar umidificador.\n"
             "3. Se o clima estiver bom, apenas converse normalmente.\n\n"
             "OS 8 PILARES DA SAÚDE E BEM-ESTAR:\n"
@@ -157,15 +180,10 @@ def transcrever_audio():
 
         # 4. MONTAR A LISTA DE MENSAGENS (DO JEITO CORRETO)
         mensagens = [{"role": "system", "content": prompt_sistema}]
-        
-        # Adiciona o histórico formatado corretamente
         for role, content in historico_recente:
             mensagens.append({"role": role, "content": content})
-            
-        # Adiciona a fala atual do usuário
         mensagens.append({"role": "user", "content": texto_usuario})
 
-        # 5. CHAMAR O GROQ PARA RESPONDER
         chat_completion = client_groq.chat.completions.create(
             messages=mensagens,
             model="openai/gpt-oss-120b",
@@ -176,27 +194,23 @@ def transcrever_audio():
         texto_completo = chat_completion.choices[0].message.content
         print(f"--- O Groq respondeu: {texto_completo} ---")
         
-        # Separa o texto da emoção
         if '|' in texto_completo:
             texto_para_falar, emocao = texto_completo.rsplit('|', 1)
         else:
             texto_para_falar = texto_completo
             emocao = "NEUTRO"
 
-        # ====== NOVO: INTERCEPTA O COMANDO DE RESET ======
         if "CMD:RESET" in texto_para_falar.upper():
             print("--- COMANDO DE RESET DETECTADO! ---")
             emocao = "CMD:RESET" 
             texto_para_falar = "Entendido. Vou apagar a rede atual e reiniciar o modo de configuração. Até logo!"
-        # ==================================================
 
-        # 6. TTS VIA EDGE (Microsoft)
+        # 5. TTS E ENVIO (mantido igual ao código anterior)
         if texto_para_falar.strip() == "":
             print("Sem texto para falar, retornando apenas a emoção.")
             pcm_16k = b"" 
         else:
             voice = "pt-BR-FranciscaNeural"
-            
             async def gerar_audio():
                 communicate = edge_tts.Communicate(texto_para_falar, voice)
                 audio_bytes = b""
@@ -205,27 +219,20 @@ def transcrever_audio():
                         audio_bytes += chunk["data"]
                 return audio_bytes
 
-            # Usa o loop de eventos do asyncio de forma segura
             audio_mp3 = asyncio.run(gerar_audio())
 
             if not audio_mp3:
                 return jsonify({"status": "erro", "detalhes": "TTS nao retornou audio"}), 500
 
-            # 7. CONVERSÃO E TRATAMENTO
             audio = AudioSegment.from_file(io.BytesIO(audio_mp3), format="mp3")
             audio = audio.set_frame_rate(16000).set_channels(1).set_sample_width(2)
             audio = audio - 12
-            
-            # Adiciona 150ms de silêncio no final para o ESP32 não cortar a última letra
             silencio = AudioSegment.silent(duration=150, frame_rate=16000).set_channels(1).set_sample_width(2)
             audio = audio + silencio
-            
             pcm_16k = audio.raw_data
-            
             del audio_mp3
             del audio
 
-        # 8. SALVAR RESPOSTA DA LIS NO BANCO
         if texto_para_falar.strip() != "" and "CMD:RESET" not in texto_para_falar.upper():
             conn = get_db_connection()
             cur = conn.cursor()
@@ -237,11 +244,8 @@ def transcrever_audio():
             cur.close()
             conn.close()
         
-        # 9. ENVIA O PCM DE VOLTA PARA O ESP32
-        # O ESP32 lê os primeiros 10 bytes. Então garantimos que a emoção ocupe exatamente 10 bytes.
         emocao_padded = emocao.ljust(10, ' ').encode('utf-8')[:10]
         payload_final = emocao_padded + pcm_16k
-
         gc.collect()
 
         return app.response_class(payload_final, mimetype='application/octet-stream')
@@ -249,14 +253,8 @@ def transcrever_audio():
     except Exception as e:
         print(f"ERRO NO SERVIDOR: {e}")
         erro_str = str(e)
-        
-        # Tratamento específico para erro de cota (429) da Groq
         if "429" in erro_str or "rate limit" in erro_str.lower():
-            return jsonify({
-                "status": "erro", 
-                "detalhes": "Cota de uso da IA excedida. Tente novamente mais tarde."
-            }), 429
-            
+            return jsonify({"status": "erro", "detalhes": "Cota de uso da IA excedida. Tente novamente mais tarde."}), 429
         return jsonify({"status": "erro", "detalhes": erro_str}), 500
 
 @app.route('/')
