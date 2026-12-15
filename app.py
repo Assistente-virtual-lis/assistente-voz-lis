@@ -13,6 +13,7 @@ import wave
 import asyncio
 import gc
 import datetime
+import requests
 from flask import Flask, request, jsonify
 import psycopg2
 from groq import Groq
@@ -24,6 +25,7 @@ app = Flask(__name__)
 # ====== CONFIGURAÇÕES ======
 client_groq = Groq(api_key=os.environ.get("GROQ_API_KEY"))
 DATABASE_URL = os.environ.get("DATABASE_URL")
+SHEETS_URL = os.environ.get("SHEETS_URL")
 
 # ====== 10 PERGUNTAS DOS 8 PILARES ======
 PERGUNTAS_PILAR = [
@@ -183,6 +185,25 @@ def avancar_sessao(sessao_id, nova_pergunta):
     cur.close()
     conn.close()
 
+def enviar_para_sheets(pergunta_idx, pilar, resposta):
+    """Envia uma resposta para a planilha do Google Sheets."""
+    if not SHEETS_URL:
+        print("Aviso: SHEETS_URL não configurada. Pulando envio ao Sheets.")
+        return
+    try:
+        frase = PERGUNTAS_PILAR[pergunta_idx]["texto"] if 0 <= pergunta_idx < len(PERGUNTAS_PILAR) else f"Pergunta {pergunta_idx}"
+        payload = {
+            "sheet": "Saude_BemEstar",
+            "idx": str(pergunta_idx),
+            "pilar": str(pilar),
+            "resp": resposta.lower(),
+            "ts": datetime.datetime.now().strftime("%H:%M:%S")
+        }
+        r = requests.get(SHEETS_URL, params=payload, timeout=10)
+        print(f"--- Enviado ao Sheets: status {r.status_code} | resposta: {r.text[:80]} ---")
+    except Exception as e:
+        print(f"Erro ao enviar para o Sheets: {e}")
+
 def salvar_resposta(sessao_id, pergunta_idx, pilar, resposta):
     conn = get_db_connection()
     cur = conn.cursor()
@@ -193,6 +214,7 @@ def salvar_resposta(sessao_id, pergunta_idx, pilar, resposta):
     conn.commit()
     cur.close()
     conn.close()
+    enviar_para_sheets(pergunta_idx, pilar, resposta)
 
 def classificar_resposta(texto):
     try:
