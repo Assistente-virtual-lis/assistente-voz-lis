@@ -22,36 +22,44 @@ import edge_tts
 app = Flask(__name__)
 
 # ====== CONFIGURAÇÕES ======
-# Groq (ASR e Chat)
 client_groq = Groq(api_key=os.environ.get("GROQ_API_KEY"))
-
-# Banco de Dados (PostgreSQL no Render)
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
 # ====== 10 PERGUNTAS DOS 8 PILARES ======
-# Cada pergunta tem: texto, pilar (0-8) e se espera resposta sim/não
 PERGUNTAS_PILAR = [
-    {"idx": 0,  "pilar": 2, "texto": "Você se exercitou hoje"},
-    {"idx": 1,  "pilar": 1, "texto": "Conseguiu beber 2 l de água"},
-    {"idx": 2,  "pilar": 7, "texto": "Conseguiu inspirar e expirar de forma mais profunda pelo menos três vezes ao dia"},
-    {"idx": 3,  "pilar": 7, "texto": "Ficou exposto à luz solar por um tempo de 15 a 20 minutos"},
-    {"idx": 4,  "pilar": 3, "texto": "Você conseguiu descansar por alguns minutos ao longo do dia"},
-    {"idx": 5,  "pilar": 1, "texto": "Você fez três refeições ao longo do dia"},
-    {"idx": 6,  "pilar": 1, "texto": "Você fez uso de frutas verduras legumes alimentos ricos em proteínas e carboidrato"},
-    {"idx": 7,  "pilar": 6, "texto": "Você exercitou a sua espiritualidade"},
-    {"idx": 8,  "pilar": 4, "texto": "Você conseguiu exercitar o seu domínio próprio usando com equilíbrio aquilo que você sabe que faz bem para você e deixando de lado aquilo que você sabe que não faz bem para você"},
-    {"idx": 9,  "pilar": 3, "texto": "Você está se programando para dormir antes das 10:00 da noite"},
+    {"idx": 0, "pilar": 2, "texto": "Você se exercitou hoje?"},
+    {"idx": 1, "pilar": 1, "texto": "Conseguiu beber 2 litros de água?"},
+    {"idx": 2, "pilar": 7, "texto": "Conseguiu inspirar e expirar de forma mais profunda pelo menos três vezes ao dia?"},
+    {"idx": 3, "pilar": 7, "texto": "Ficou exposto à luz solar por um tempo de 15 a 20 minutos?"},
+    {"idx": 4, "pilar": 3, "texto": "Você conseguiu descansar por alguns minutos ao longo do dia?"},
+    {"idx": 5, "pilar": 1, "texto": "Você fez três refeições ao longo do dia?"},
+    {"idx": 6, "pilar": 1, "texto": "Você fez uso de frutas, verduras, legumes, alimentos ricos em proteínas e carboidrato?"},
+    {"idx": 7, "pilar": 6, "texto": "Você exercitou a sua espiritualidade?"},
+    {"idx": 8, "pilar": 4, "texto": "Você conseguiu exercitar o seu domínio próprio usando com equilíbrio aquilo que você sabe que faz bem para você e deixando de lado aquilo que você sabe que não faz bem para você?"},
+    {"idx": 9, "pilar": 3, "texto": "Você está se programando para dormir antes das 10:00 da noite?"},
 ]
 
-# Horários (hora local do servidor) em que a sessão de perguntas é disparada
-HORARIOS_SESSAO = [8, 12, 18]  # 08h, 12h, 18h
+# Horários de instrução (manhã e tarde) e de perguntas (noite)
+HORARIOS_INSTRUCAO = [8, 12]
+HORARIOS_PERGUNTA  = [18]
+
+MENSAGENS_INSTRUCAO = {
+    8: (
+        "Bom dia! Hoje você pode escolher colocar a sua saúde em primeiro lugar. "
+        "Programe-se para se exercitar por 30 minutos, ficar exposto ao sol por até 20 minutos "
+        "e inspirar e expirar de forma profunda, se possível em um local com ar puro."
+    ),
+    12: (
+        "Boa tarde! Passando para lembrar do seu compromisso com a sua saúde. "
+        "Distribua ao longo do dia 2 litros de água, faça uma pausa para descansar "
+        "e escolha alimentos naturais no seu almoço."
+    ),
+}
 
 def get_db_connection():
-    conn = psycopg2.connect(DATABASE_URL, sslmode='require')
-    return conn
+    return psycopg2.connect(DATABASE_URL, sslmode='require')
 
 def init_db():
-    """Cria as tabelas necessárias se não existirem."""
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -71,7 +79,6 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
     """)
-    # NOVA: sessão de perguntas dos 8 pilares
     cur.execute("""
         CREATE TABLE IF NOT EXISTS sessao_pilar (
             id SERIAL PRIMARY KEY,
@@ -79,10 +86,10 @@ def init_db():
             pergunta_atual INT DEFAULT 0,
             iniciada_em TIMESTAMP,
             ultima_interacao TIMESTAMP,
-            pilar_atual INT DEFAULT 0
+            pilar_atual INT DEFAULT 0,
+            tipo VARCHAR(20) DEFAULT 'PERGUNTA'
         );
     """)
-    # NOVA: respostas do idoso
     cur.execute("""
         CREATE TABLE IF NOT EXISTS respostas_pilar (
             id SERIAL PRIMARY KEY,
@@ -97,14 +104,12 @@ def init_db():
     cur.close()
     conn.close()
 
-# Inicializa o banco ao iniciar o app
 try:
     init_db()
 except Exception as e:
     print(f"Aviso: falha ao inicializar o banco de dados: {e}")
 
 def pcm_to_wav(pcm_bytes, sample_rate=16000, channels=1, sample_width=2):
-    """Converte PCM bruto do ESP32 para WAV para o Groq entender"""
     wav_io = io.BytesIO()
     with wave.open(wav_io, 'wb') as wav_file:
         wav_file.setnchannels(channels)
@@ -114,7 +119,6 @@ def pcm_to_wav(pcm_bytes, sample_rate=16000, channels=1, sample_width=2):
     return wav_io.getvalue()
 
 def obter_sessao_ativa():
-    """Retorna a sessão ativa ou None."""
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("SELECT id, pergunta_atual, pilar_atual, iniciada_em, ultima_interacao FROM sessao_pilar WHERE ativa = TRUE ORDER BY id DESC LIMIT 1")
@@ -126,15 +130,38 @@ def obter_sessao_ativa():
                 "iniciada_em": row[3], "ultima_interacao": row[4]}
     return None
 
-def iniciar_sessao():
-    """Cria uma nova sessão ativa com a primeira pergunta."""
+def tipo_sessao_para_hora(hora):
+    if hora in HORARIOS_INSTRUCAO:
+        return "INSTRUCAO"
+    if hora in HORARIOS_PERGUNTA:
+        return "PERGUNTA"
+    return None
+
+def deve_iniciar_sessao():
+    if obter_sessao_ativa():
+        return False
+    agora = datetime.datetime.now()
+    tipo = tipo_sessao_para_hora(agora.hour)
+    if not tipo:
+        return False
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT MAX(iniciada_em) FROM sessao_pilar")
+    ultima = cur.fetchone()[0]
+    cur.close()
+    conn.close()
+    if ultima and (agora - ultima).total_seconds() < 1800:
+        return False
+    return tipo
+
+def iniciar_sessao(tipo):
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("UPDATE sessao_pilar SET ativa = FALSE WHERE ativa = TRUE")
     cur.execute(
-        "INSERT INTO sessao_pilar (ativa, pergunta_atual, pilar_atual, iniciada_em, ultima_interacao) "
-        "VALUES (TRUE, 0, %s, NOW(), NOW()) RETURNING id",
-        (PERGUNTAS_PILAR[0]["pilar"],)
+        "INSERT INTO sessao_pilar (ativa, pergunta_atual, pilar_atual, iniciada_em, ultima_interacao, tipo) "
+        "VALUES (%s, 0, %s, NOW(), NOW(), %s) RETURNING id",
+        (tipo == "PERGUNTA", PERGUNTAS_PILAR[0]["pilar"], tipo)
     )
     sessao_id = cur.fetchone()[0]
     conn.commit()
@@ -143,7 +170,6 @@ def iniciar_sessao():
     return sessao_id
 
 def avancar_sessao(sessao_id, nova_pergunta):
-    """Atualiza a sessão para a próxima pergunta (ou encerra se acabou)."""
     conn = get_db_connection()
     cur = conn.cursor()
     if nova_pergunta >= len(PERGUNTAS_PILAR):
@@ -168,24 +194,7 @@ def salvar_resposta(sessao_id, pergunta_idx, pilar, resposta):
     cur.close()
     conn.close()
 
-def deve_iniciar_sessao():
-    """Verifica se é hora de iniciar uma sessão e se já não há uma ativa."""
-    if obter_sessao_ativa():
-        return False
-    agora = datetime.datetime.now()
-    # Verifica se a hora atual está na lista de horários e se já passou 30 min desde a última sessão
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("SELECT MAX(iniciada_em) FROM sessao_pilar")
-    ultima = cur.fetchone()[0]
-    cur.close()
-    conn.close()
-    if ultima and (agora - ultima).total_seconds() < 1800:  # 30 min
-        return False
-    return agora.hour in HORARIOS_SESSAO
-
 def classificar_resposta(texto):
-    """Usa o Groq para classificar a resposta do idoso como sim/nao/invalida."""
     try:
         resp = client_groq.chat.completions.create(
             messages=[
@@ -201,8 +210,10 @@ def classificar_resposta(texto):
         return "INVALIDA"
 
 def gerar_audio_pergunta(pergunta_idx):
-    """Gera áudio TTS para a pergunta e retorna o PCM."""
     texto = PERGUNTAS_PILAR[pergunta_idx]["texto"]
+    return gerar_audio_texto(texto)
+
+def gerar_audio_texto(texto):
     voice = "pt-BR-FranciscaNeural"
     async def gerar():
         communicate = edge_tts.Communicate(texto, voice)
@@ -216,7 +227,7 @@ def gerar_audio_pergunta(pergunta_idx):
     audio = audio.set_frame_rate(16000).set_channels(1).set_sample_width(2)
     audio = audio - 12
     return audio.raw_data
-    
+
 @app.route('/transcrever', methods=['POST'])
 def transcrever_audio():
     pcm_data = request.data
@@ -233,7 +244,7 @@ def transcrever_audio():
         # ====== 1. TRANSCRIÇÃO ======
         if is_checkin:
             print("--- Check-in automático disparado ---")
-            texto_usuario = None  # não há fala do usuário
+            texto_usuario = None
         else:
             wav_data = pcm_to_wav(pcm_data)
             transcription = client_groq.audio.transcriptions.create(
@@ -246,7 +257,6 @@ def transcrever_audio():
             texto_usuario = transcription.text.strip()
             print(f"--- Usuário disse: {texto_usuario} ---")
 
-            # FILTRO ANTI-RUÍDO
             ruidos = ["ah", "eh", "hum", "hmm", "oh", "música", "atenção", ".", "a", "e", "i", "o", "u"]
             texto_lower = texto_usuario.lower().replace(".", "").replace(",", "").replace("!", "").strip()
             if texto_lower in ruidos or len(texto_lower) <= 1:
@@ -254,18 +264,26 @@ def transcrever_audio():
                 emocao_padded = "ESPANTO".ljust(10, ' ').encode('utf-8')[:10]
                 return app.response_class(emocao_padded, mimetype='application/octet-stream')
 
-        # ====== 2. LÓGICA DE SESSÃO DE PERGUNTAS ======
+        # ====== 2. LÓGICA DE SESSÃO ======
         sessao = obter_sessao_ativa()
 
-        # Se é check-in e é hora de iniciar sessão
-        if is_checkin and not sessao and deve_iniciar_sessao():
-            sessao_id = iniciar_sessao()
-            print(f"--- SESSÃO INICIADA (id={sessao_id}) ---")
-            pcm_pergunta = gerar_audio_pergunta(0)
-            emocao_padded = "NEUTRO".ljust(10, ' ').encode('utf-8')[:10]
-            return app.response_class(emocao_padded + pcm_pergunta, mimetype='application/octet-stream')
+        if is_checkin and not sessao:
+            tipo = deve_iniciar_sessao()
+            if tipo == "INSTRUCAO":
+                sessao_id = iniciar_sessao("INSTRUCAO")
+                print(f"--- SESSÃO DE INSTRUÇÃO (id={sessao_id}) ---")
+                agora = datetime.datetime.now()
+                msg = MENSAGENS_INSTRUCAO.get(agora.hour, "Cuide bem da sua saúde hoje!")
+                pcm_msg = gerar_audio_texto(msg)
+                emocao_padded = "ALEGRIA".ljust(10, ' ').encode('utf-8')[:10]
+                return app.response_class(emocao_padded + pcm_msg, mimetype='application/octet-stream')
+            elif tipo == "PERGUNTA":
+                sessao_id = iniciar_sessao("PERGUNTA")
+                print(f"--- SESSÃO DE PERGUNTAS (id={sessao_id}) ---")
+                pcm_pergunta = gerar_audio_pergunta(0)
+                emocao_padded = "NEUTRO".ljust(10, ' ').encode('utf-8')[:10]
+                return app.response_class(emocao_padded + pcm_pergunta, mimetype='application/octet-stream')
 
-        # Se há sessão ativa e o idoso falou algo (não é check-in)
         if sessao and texto_usuario and not is_checkin:
             pergunta_idx = sessao["pergunta_atual"]
             pilar_atual = sessao["pilar_atual"]
@@ -277,8 +295,8 @@ def transcrever_audio():
                 prox = pergunta_idx + 1
                 if prox >= len(PERGUNTAS_PILAR):
                     avancar_sessao(sessao["id"], prox)
-                    texto_final = "Parabéns! Você concluiu todas as perguntas de hoje. Obrigado por cuidar da sua saúde! |ALEGRIA"
-                    pcm_final = gerar_audio_texto(texto_final) if 'gerar_audio_texto' in globals() else b""
+                    texto_final = "Parabéns! Você concluiu todas as perguntas de hoje. Obrigado por cuidar da sua saúde!"
+                    pcm_final = gerar_audio_texto(texto_final)
                     emocao_padded = "ALEGRIA".ljust(10, ' ').encode('utf-8')[:10]
                     return app.response_class(emocao_padded + pcm_final, mimetype='application/octet-stream')
                 else:
@@ -287,18 +305,16 @@ def transcrever_audio():
                     emocao_padded = "NEUTRO".ljust(10, ' ').encode('utf-8')[:10]
                     return app.response_class(emocao_padded + pcm_pergunta, mimetype='application/octet-stream')
             else:
-                # Resposta inválida: repete a pergunta
                 pcm_pergunta = gerar_audio_pergunta(pergunta_idx)
                 emocao_padded = "NEUTRO".ljust(10, ' ').encode('utf-8')[:10]
                 return app.response_class(emocao_padded + pcm_pergunta, mimetype='application/octet-stream')
 
-        # ====== 3. CONVERSA NORMAL (quando não há sessão ativa) ======
+        # ====== 3. CONVERSA NORMAL ======
         conn = get_db_connection()
         cur = conn.cursor()
         cur.execute("SELECT role, content FROM historico_chat ORDER BY id DESC LIMIT 10")
         historico_recente = list(reversed(cur.fetchall()))
 
-        # Filtro anti-repetição
         if not is_checkin and historico_recente:
             ultima_msg_user = None
             for role, content in reversed(historico_recente):
